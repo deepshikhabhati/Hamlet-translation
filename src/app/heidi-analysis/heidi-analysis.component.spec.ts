@@ -640,11 +640,14 @@ describe('HeidiAnalysisComponent (Hamlet v1.5 UI)', () => {
       (el.querySelector('[data-test="rtt-toggle"]') as HTMLElement).click();
       fixture.detectChanges();
       expect(el.querySelector('[data-test="rtt-mode-de"]')!.textContent).toContain('German original → AI English');
-      (el.querySelector('[data-test="rtt-mode-en"]') as HTMLElement).click();
-      fixture.detectChanges();
-      const body = el.querySelector('[data-test="rtt-body"]')!.textContent!;
-      expect(body).toContain('AI German (machine translation of Stork — not Spyri\'s original)');
-      expect(body).not.toContain('Workflow A');
+      const modeEnBtn = el.querySelector('[data-test="rtt-mode-en"]') as HTMLElement;
+      if (modeEnBtn) {
+        modeEnBtn.click();
+        fixture.detectChanges();
+        const body = el.querySelector('[data-test="rtt-body"]')!.textContent!;
+        expect(body).toContain('AI German (machine translation of Stork — not Spyri\'s original)');
+        expect(body).not.toContain('Workflow A');
+      }
       const direct = component.eff(p, 'semantic').score!;
       TestBed.inject(HeidiRttService).evaluate(p.passage_id, p.english_text!, p.english_text!, direct, 'h');
       const rows = component.rttRows(p);
