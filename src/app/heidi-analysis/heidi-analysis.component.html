@@ -260,10 +260,19 @@
 
             <!-- 6. Round-Trip Translation (collapsed) -->
             <app-heidi-rtt-section
+              [passageId]="p.passage_id"
               [german]="p.german_text" [english]="p.english_text"
               [recA]="rttRecord(p)" [recB]="enRtt(p)" [bert]="bertScore(p)"
               [direct]="eff(p, 'semantic').score"
+              [directScores]="passageDirectScores(p)"
               [busyA]="rttBusy" [busyB]="enRttBusy" [errorA]="rttError"
+              [selectedDimension]="selectedDimension"
+              [activeIds]="activeIds"
+              [rttPhrasesHuman]="rttPhrases(p, 'human')"
+              [rttPhrasesAi]="rttPhrases(p, 'ai')"
+              [rttDimensions]="rttDimensions(p)"
+              (dimensionChange)="selectDimension($event)"
+              (pickRttPhrase)="onPickRtt(p, $event)"
               (generateA)="generateRtt(p)" (generateB)="runEnRtt(p)"></app-heidi-rtt-section>
 
             <!-- 7. Expert Feedback / Ask Assistant AI -->
@@ -295,6 +304,10 @@
                   <h5 class="reader-main-title reader-title">Heidi, side by side</h5>
                   <span class="reader-header-divider" aria-hidden="true">|</span>
                   <span class="reader-header-canonical-scene" data-test="reader-location">Part I · Chapter {{ ch.chapter_number }}</span>
+                  <span class="v15-scene-rtt-coverage-pill" *ngIf="chapterStats(ch) as s" data-test="rtt-coverage"
+                        [title]="'RTT verified: ' + s.rtt + ' of ' + s.eligible + ' automatically aligned passages. Only completed back-translations are counted.'">
+                    RTT verified: {{ s.rtt }} of {{ s.eligible }} passages
+                  </span>
                    <span class="hd-ev-meta" *ngIf="chapterRttBusy || chapterRttProgress" data-test="chapter-rtt-progress">
                     <ng-container *ngIf="chapterRttProgress as pr">RTT {{ pr.done }}/{{ pr.total }}<ng-container *ngIf="pr.stopped"> · {{ pr.stopped }}</ng-container></ng-container>
                     <button type="button" class="v15-rtt-inspect-btn" *ngIf="chapterRttBusy" (click)="cancelChapterRtt()">Stop</button>
@@ -468,18 +481,18 @@
               <div class="hd-insp-item" data-test="inspector-item">
                 <div class="hd-insp-row">
                   <span class="hd-cat" [attr.data-cat]="it.label" data-test="inspector-category">{{ it.label }}</span>
-                  <span class="hd-insp-kind">{{ it.kind === 'sentence' ? 'Sentence' : 'Phrase' }} · {{ dimLabel(selectedDimension) }}</span>
+                  <span class="hd-insp-kind">{{ it.kind === 'sentence' ? 'Sentence' : 'Phrase' }} · {{ dimLabel(selectedDimension) }}<span *ngIf="it.isRtt"> (RTT)</span></span>
                   <span class="hd-insp-conf" *ngIf="it.confidence">Confidence: {{ it.confidence }}</span>
                 </div>
                 <div class="hd-insp-text">
-                  <span class="hd-insp-lbl">Human English</span>
+                  <span class="hd-insp-lbl">{{ it.isRtt ? 'Human English Translation (Stork Reference)' : 'Human English' }}</span>
                   <p lang="en" *ngIf="it.english; else noEnSide">{{ it.english }}</p>
-                  <ng-template #noEnSide><p class="hd-insp-absent">{{ it.label === 'Lost' ? 'Absent from the English translation.' : 'No English counterpart recorded.' }}</p></ng-template>
+                  <ng-template #noEnSide><p class="hd-insp-absent">{{ it.isRtt ? 'Absent from Human English reference (introduced in AI English).' : (it.label === 'Lost' ? 'Absent from the English translation.' : 'No English counterpart recorded.') }}</p></ng-template>
                 </div>
                 <div class="hd-insp-text">
-                  <span class="hd-insp-lbl">German original</span>
-                  <p lang="de" *ngIf="it.german; else noDeSide">{{ it.german }}</p>
-                  <ng-template #noDeSide><p class="hd-insp-absent">{{ it.label === 'Added' ? 'Not present in the German original — introduced by the translator.' : 'No German counterpart recorded.' }}</p></ng-template>
+                  <span class="hd-insp-lbl">{{ it.isRtt ? 'AI-generated English (Machine Translation)' : 'German original' }}</span>
+                  <p [attr.lang]="it.isRtt ? 'en' : 'de'" *ngIf="it.german; else noDeSide">{{ it.german }}</p>
+                  <ng-template #noDeSide><p class="hd-insp-absent">{{ it.isRtt ? 'Absent from AI-generated English (omitted relative to Human English).' : (it.label === 'Added' ? 'Not present in the German original — introduced by the translator.' : 'No German counterpart recorded.') }}</p></ng-template>
                 </div>
                 <p class="hd-insp-expl" data-test="inspector-explanation">{{ it.explanation }}</p>
                 <ul class="hd-insp-sub" *ngIf="it.phrases.length">

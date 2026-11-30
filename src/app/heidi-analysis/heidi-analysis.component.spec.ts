@@ -14,7 +14,7 @@ import { SideBySideFile } from './services/heidi-data.service';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { HEIDI_ALIGNMENT_URL } from './models/heidi.models';
 import { EvidenceReviewService } from '../shared/analysis/evidence-review.service';
-import { HEIDI_REVIEW_STORAGE_KEY, HEIDI_RTT_STORAGE_KEY, HeidiDataset, HeidiDimensionKey, HeidiPassage, normalizeDimensionKey } from './models/heidi.models';
+import { HEIDI_REVIEW_STORAGE_KEY, HEIDI_RTT_STORAGE_KEY, HeidiDataset, HeidiDimensionKey, HeidiPassage, HeidiRttDataset, normalizeDimensionKey } from './models/heidi.models';
 import { APP_ROUTES } from '../app-routing.module';
 import { buildSegments } from './components/heidi-reader-text.component';
 import { HEIDI_LITERARY_URL, LitFile, mapDimension, mapPassageAnalysis } from './literary/heidi-literary';
@@ -32,6 +32,7 @@ let DATASET: HeidiDataset;
 
 let SBS: SideBySideFile;
 let LIT: LitFile;
+let RTT_DATA: HeidiRttDataset;
 
 async function fetchAsset<T>(name: string): Promise<T> {
   for (const url of [`/assets/data/${name}`, `/_karma_webpack_/assets/data/${name}`]) {
@@ -45,6 +46,7 @@ async function fetchAsset<T>(name: string): Promise<T> {
 async function loadDataset(): Promise<HeidiDataset> {
   SBS = SBS || await fetchAsset<SideBySideFile>('heidi_part1_side_by_side.json');
   LIT = LIT || await fetchAsset<LitFile>('heidi_literary_analysis.json');
+  try { RTT_DATA = RTT_DATA || await fetchAsset<HeidiRttDataset>('heidi_rtt_literary_analysis.json'); } catch { /* ignore */ }
   return new HeidiDataService(null as any).compose(SBS, LIT);
 }
 
@@ -648,6 +650,62 @@ describe('HeidiAnalysisComponent (Hamlet v1.5 UI)', () => {
       const rows = component.rttRows(p);
       expect(rows.find(r => r.key === 'semantic')!.rtt).toBe(100);
       expect(rows.filter(r => r.key !== 'semantic').every(r => r.rtt === null && r.diff === null)).toBeTrue();
+    });
+
+    it('renders phrase-level colour-coded highlighting in RTT comparison and updates Evidence Inspector on click', () => {
+      const rttService = TestBed.inject(HeidiRttService);
+      if (RTT_DATA) {
+        rttService.setPrecomputed(RTT_DATA);
+      }
+      const p1 = component.chapters[0].passages[0];
+      expect(p1.passage_id).toBe('ch01-a001');
+
+      component.openPassageCard(p1);
+      fixture.detectChanges();
+
+      (el.querySelector('[data-test="rtt-toggle"]') as HTMLElement).click();
+      fixture.detectChanges();
+
+      // Two equal-width columns
+      expect(el.querySelector('.hrs-cols--two')).toBeTruthy();
+
+      // Semantic dimension RTT phrases
+      component.selectedDimension = 'semantic';
+      const humanPhrases = component.rttPhrases(p1, 'human');
+      const aiPhrases = component.rttPhrases(p1, 'ai');
+
+      expect(humanPhrases.length).toBeGreaterThan(0);
+      expect(aiPhrases.length).toBeGreaterThan(0);
+      expect(humanPhrases.some(h => h.label === 'preserved')).toBeTrue();
+      expect(humanPhrases.some(h => h.label === 'changed')).toBeTrue();
+
+      // Pick an RTT phrase and inspect it
+      const preservedHl = humanPhrases.find(h => h.label === 'preserved')!;
+      component.onPickRtt(p1, { sentenceId: null, phraseId: preservedHl.id });
+      fixture.detectChanges();
+
+      const it = component.inspectorItem(p1);
+      expect(it).toBeTruthy();
+      expect(it!.isRtt).toBeTrue();
+      expect(it!.label).toBe('Preserved');
+      expect(it!.english).toBeTruthy();
+      expect(it!.german).toBeTruthy(); // Counterpart is AI English
+      expect(it!.explanation).toBeTruthy();
+      expect(el.querySelector('[data-test="inspector-category"]')!.textContent).toBe('Preserved');
+
+      // Inapplicable dimension (voice on narration) returns N/A (null score and neutral highlighting)
+      component.selectedDimension = 'voice';
+      fixture.detectChanges();
+      expect(component.rttPhrases(p1, 'human').length).toBe(0);
+
+      // Dialogue passage ch01-a028 has dialogue voice evaluated
+      const p28 = component.chapters[0].passages.find(x => x.passage_id === 'ch01-a028')!;
+      expect(component.rttPhrases(p28, 'human').length).toBeGreaterThan(0);
+
+      // Omissions & Additions for ch01-a028 ('terrible' is lost in AI English)
+      component.selectedDimension = 'omissions';
+      const p28Omi = component.rttPhrases(p28, 'human');
+      expect(p28Omi.some(h => h.label === 'lost')).toBeTrue();
     });
 
     it('Next Review moves to the next flagged, unreviewed passage and updates the TOC selection', () => {

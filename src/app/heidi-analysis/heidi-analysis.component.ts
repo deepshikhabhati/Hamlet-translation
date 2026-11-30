@@ -14,6 +14,7 @@ import {
   HeidiPassage,
   HeidiPassageReview,
   HeidiPhraseEvidence,
+  HeidiRttDimensionAssessment,
   HeidiSpan,
   RTT_STATUS_LABELS,
   normalizeDimensionKey,
@@ -271,6 +272,10 @@ export class HeidiAnalysisComponent implements OnInit, OnDestroy {
     this.http.get<{ results: Record<string, BertScoreRecord> }>('assets/data/heidi_rtt_bertscore.json').subscribe({
       next: r => { this.bertScores = r?.results || {}; this.cdr.markForCheck(); },
       error: () => { this.bertScores = {}; },
+    });
+    this.rtt.loadPrecomputed().subscribe({
+      next: () => this.cdr.markForCheck(),
+      error: () => { /* ignore if not available */ },
     });
     this.sub = this.dataService.load().subscribe({
       next: d => {
@@ -1223,12 +1228,58 @@ export class HeidiAnalysisComponent implements OnInit, OnDestroy {
     return id ? (p.analysis.sentence_alignments || []).find(r => r.sentence_alignment_id === id) ?? null : null;
   }
 
+  passageDirectScores(p: HeidiPassage): Partial<Record<HeidiDimensionKey, number | null>> {
+    const out: Partial<Record<HeidiDimensionKey, number | null>> = {};
+    for (const d of HEIDI_DIMENSIONS) {
+      out[d.key] = this.eff(p, d.key).score;
+    }
+    return out;
+  }
+
+  rttPhrases(p: HeidiPassage, side: 'human' | 'ai'): HeidiHl[] {
+    return this.rtt.rttPhraseHl(p.passage_id, side, this.selectedDimension);
+  }
+
+  rttDimensions(p: HeidiPassage): Partial<Record<HeidiDimensionKey, HeidiRttDimensionAssessment>> {
+    return this.rtt.getRttAnalysis(p.passage_id)?.dimensions || {};
+  }
+
+  onPickRtt(p: HeidiPassage, ev: { sentenceId: string | null; phraseId: string | null }): void {
+    if (this.selectedPassageId !== p.passage_id) { this.selectPassage(p); }
+    this.inspectorOpen = true;
+    this.inspectorCollapsed = false;
+    this.selectedSentenceId = null;
+    this.selectedEvidenceId = ev.phraseId;
+    this.activeLinkId = ev.phraseId;
+  }
+
   /** What the Evidence Inspector shows for the current selection. */
   inspectorItem(p: HeidiPassage): {
     kind: 'phrase' | 'sentence'; id: string; label: string; english: string | null; german: string | null; explanation: string;
     phrases: { id: string; label: string; text: string }[]; needsReview: boolean; confidence: string | null; expert: string | null;
+    isRtt?: boolean;
   } | null {
     if (this.selectedEvidenceId) {
+      if (this.selectedEvidenceId.startsWith('HEIDI-RTT-')) {
+        const rttIt = this.rtt.rttEvidenceItems(p.passage_id, this.selectedDimension).find(x => x.evidence_id === this.selectedEvidenceId)
+          || this.rtt.rttEvidenceItems(p.passage_id).find(x => x.evidence_id === this.selectedEvidenceId);
+        if (rttIt) {
+          const cat = rttIt.category.charAt(0).toUpperCase() + rttIt.category.slice(1);
+          return {
+            kind: 'phrase',
+            id: rttIt.evidence_id,
+            label: cat,
+            english: rttIt.reference_phrase ?? (rttIt.reference_span?.text || null),
+            german: rttIt.ai_phrase ?? (rttIt.ai_span?.text || null),
+            explanation: rttIt.explanation,
+            phrases: [],
+            needsReview: rttIt.requires_expert_review,
+            confidence: rttIt.confidence ? (rttIt.confidence.charAt(0).toUpperCase() + rttIt.confidence.slice(1)) : 'High',
+            expert: null,
+            isRtt: true,
+          };
+        }
+      }
       const it = this.evidenceItems(p, this.selectedDimension).find(x => x.id === this.selectedEvidenceId);
       if (!it) { return null; }
       const rev = this.evidenceReviews.get('heidi', it.id);

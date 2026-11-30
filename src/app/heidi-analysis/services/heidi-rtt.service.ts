@@ -1,13 +1,20 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, from, of, throwError, forkJoin } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 import {
   HEIDI_RTT_STORAGE_KEY,
   HEIDI_RTT_THRESHOLD_DEFAULT,
+  HEIDI_RTT_LITERARY_URL,
+  HeidiDimensionKey,
   HeidiPassage,
   HeidiRoundTrip,
+  HeidiRttDataset,
+  HeidiRttDimensionAssessment,
+  HeidiRttEvidenceItem,
+  HeidiRttPassageAnalysis,
 } from '../models/heidi.models';
+import { HeidiHl } from '../components/heidi-reader-text.component';
 
 /**
  * Reverse-translation consistency check for Heidi (v2).
@@ -209,6 +216,7 @@ export class HeidiRttService {
   /** Set false to disable live generation (e.g. a deployment without network egress). */
   liveGenerationEnabled = true;
   private records: Record<string, RttRecord> = {};
+  private precomputed: Record<string, HeidiRttPassageAnalysis> = {};
 
   constructor(private http: HttpClient) {
     try {
@@ -223,12 +231,87 @@ export class HeidiRttService {
     }
   }
 
+  loadPrecomputed(): Observable<HeidiRttDataset | null> {
+    return this.http.get<HeidiRttDataset>(HEIDI_RTT_LITERARY_URL).pipe(
+      tap(data => {
+        if (data && data.passages) {
+          this.setPrecomputed(data);
+        }
+      }),
+      catchError(() => of(null)),
+    );
+  }
+
+  setPrecomputed(data: HeidiRttDataset): void {
+    this.precomputed = data.passages || {};
+    for (const [pid, analysis] of Object.entries(this.precomputed)) {
+      if (this.records[pid]) {
+        this.records[pid].rtt_analysis = analysis;
+        if (!this.records[pid].back_translated_english) {
+          this.records[pid].back_translated_english = analysis.ai_english;
+        }
+      }
+    }
+  }
+
+  getRttAnalysis(passageId: string): HeidiRttPassageAnalysis | null {
+    return this.records[passageId]?.rtt_analysis || this.precomputed[passageId] || null;
+  }
+
+  rttPhraseHl(passageId: string, side: 'human' | 'ai', dim: HeidiDimensionKey): HeidiHl[] {
+    const analysis = this.getRttAnalysis(passageId);
+    if (!analysis || !analysis.evidence) { return []; }
+    const out: HeidiHl[] = [];
+    for (const ev of analysis.evidence) {
+      if (ev.dimension !== dim) { continue; }
+      if (side === 'human' && ev.reference_span) {
+        out.push({
+          start: ev.reference_span.start,
+          end: ev.reference_span.end,
+          label: ev.category.toLowerCase(),
+          id: ev.evidence_id,
+        });
+      } else if (side === 'ai' && ev.ai_span) {
+        out.push({
+          start: ev.ai_span.start,
+          end: ev.ai_span.end,
+          label: ev.category.toLowerCase(),
+          id: ev.evidence_id,
+        });
+      }
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+
+  rttDimensionScore(passageId: string, dim: HeidiDimensionKey): number | null {
+    const analysis = this.getRttAnalysis(passageId);
+    return analysis?.dimensions?.[dim]?.score ?? null;
+  }
+
+  rttDimensionAssessment(passageId: string, dim: HeidiDimensionKey): HeidiRttDimensionAssessment | null {
+    const analysis = this.getRttAnalysis(passageId);
+    return analysis?.dimensions?.[dim] ?? null;
+  }
+
+  rttEvidenceItems(passageId: string, dim?: HeidiDimensionKey): HeidiRttEvidenceItem[] {
+    const analysis = this.getRttAnalysis(passageId);
+    if (!analysis || !analysis.evidence) { return []; }
+    return dim ? analysis.evidence.filter(e => e.dimension === dim) : analysis.evidence;
+  }
+
   private persist(): void {
     try { localStorage.setItem(HEIDI_RTT_STORAGE_KEY, JSON.stringify(this.records)); } catch { /* ignore */ }
   }
 
   get(passageId: string): RttRecord | null {
-    return this.records[passageId] ?? null;
+    const r = this.records[passageId];
+    if (r) {
+      if (!r.rtt_analysis && this.precomputed[passageId]) {
+        r.rtt_analysis = this.precomputed[passageId];
+      }
+      return r;
+    }
+    return null;
   }
 
   completedCount(ids?: Set<string>): number {
@@ -338,6 +421,7 @@ export class HeidiRttService {
       input_hash: hash,
       error: rtt === null ? 'Similarity could not be computed (empty text).'
         : dis === null ? 'No direct semantic score to compare against (passage not scored).' : null,
+      rtt_analysis: this.precomputed[passageId] || null,
     };
     this.records[passageId] = rec;
     this.persist();

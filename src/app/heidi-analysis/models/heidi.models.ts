@@ -107,6 +107,62 @@ export interface HeidiAlignment {
   print_pages_en: number[];
 }
 
+export const HEIDI_RTT_LITERARY_URL = 'assets/data/heidi_rtt_literary_analysis.json';
+
+export interface HeidiRttSpan {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface HeidiRttEvidenceItem {
+  evidence_id: string;
+  passage_id: string;
+  dimension: HeidiDimensionKey;
+  category: 'preserved' | 'changed' | 'lost' | 'added' | 'uncertain';
+  weight: number;
+  reference_phrase: string | null;
+  reference_span: HeidiRttSpan | null;
+  ai_phrase: string | null;
+  ai_span: HeidiRttSpan | null;
+  explanation: string;
+  confidence: 'high' | 'medium' | 'low';
+  provenance: string;
+  requires_expert_review: boolean;
+}
+
+export interface HeidiRttDimensionAssessment {
+  dimension: HeidiDimensionKey;
+  score: number | null;
+  status: 'evaluated' | 'not_applicable' | 'uncertain' | 'not_assessed';
+  evidence_counts: { preserved: number; changed: number; lost: number; added: number; uncertain: number };
+  confidence: 'high' | 'medium' | 'low';
+  feature_coverage?: number;
+  explanation?: string;
+}
+
+export interface HeidiRttPassageAnalysis {
+  passage_id: string;
+  status: 'evaluated' | 'awaiting_alignment_review' | 'not_assessed';
+  has_dialogue: boolean;
+  human_english: string;
+  ai_english: string;
+  dimensions: Partial<Record<HeidiDimensionKey, HeidiRttDimensionAssessment>>;
+  evidence: HeidiRttEvidenceItem[];
+}
+
+export interface HeidiRttDataset {
+  schema: string;
+  project_id: string;
+  reference_edition: string;
+  ai_translation_model: string;
+  comparison_method: string;
+  rubric: string;
+  total_passages: number;
+  evaluated_passages: number;
+  passages: Record<string, HeidiRttPassageAnalysis>;
+}
+
 export interface HeidiRoundTrip {
   status: 'not_run' | 'running' | 'agreement' | 'disagreement' | 'failed' | 'expert_reviewed';
   /** v2 direction: German original → AI English. */
@@ -122,6 +178,7 @@ export interface HeidiRoundTrip {
   generated_at: string | null;
   input_hash: string | null;
   error?: string | null;
+  rtt_analysis?: HeidiRttPassageAnalysis | null;
 }
 
 export interface HeidiPassage {
